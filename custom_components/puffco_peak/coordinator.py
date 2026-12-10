@@ -31,7 +31,13 @@ from .const import (
 )
 from .bluez_agent import pairing_agent
 from .device import PuffcoDevice
-from .lorax import TRANSACT_ERRORS, LoraxClient, read_bond_characteristic
+from .lorax import (
+    TRANSACT_ERRORS,
+    BondProbeUnavailable,
+    LoraxClient,
+    LoraxTimeout,
+    read_bond_characteristic,
+)
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -44,11 +50,23 @@ _BOND_READ_DELAY = 1.0
 # How long to wait for BlueZ to answer Pair(). Longer than its own 30 s pairing
 # timeout, so its error normally comes first; this only catches a missing reply.
 _PAIR_TIMEOUT = 40.0
+# Without the bond probe, the unlock handshake is the first thing that needs the
+# encrypted link, so it gets the same patience the probe would have had: the
+# Peak stays silent, and the handshake times out, until encryption is up.
+_UNPROBED_UNLOCK_ATTEMPTS = 3
 _STATE = "operatingState"
 
 
 class PuffcoNotBondedError(UpdateFailed):
     """The link is up but not bonded/encrypted, so LORAX will not answer."""
+
+
+def _gatt_table(client: BleakClientWithServiceCache) -> str:
+    """Service and characteristic UUIDs, for the debug log."""
+    return "; ".join(
+        f"{service.uuid} [{', '.join(char.uuid for char in service.characteristics)}]"
+        for service in client.services
+    )
 
 
 class PuffcoCoordinator(DataUpdateCoordinator[dict[str, Any]]):
@@ -150,12 +168,12 @@ class PuffcoCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 disconnected_callback=self._on_disconnect,
             )
 
-            await self._bond(client)
+            bond_confirmed = await self._bond(client)
 
             lorax = LoraxClient(client)
             await lorax.start()
             try:
-                await lorax.auth()
+                await self._unlock(lorax, bond_confirmed)
             except Exception as err:
                 await self._disconnect_client(client)
                 raise PuffcoNotBondedError(
@@ -199,8 +217,24 @@ class PuffcoCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self.update_interval = POLL_ACTIVE
         self.async_set_updated_data({**self.data, name: value})
 
-    async def _bond(self, client: BleakClientWithServiceCache) -> None:
-        """Make the OS bond with the Peak, then confirm the link is encrypted."""
+    async def _unlock(self, lorax: LoraxClient, bond_confirmed: bool) -> None:
+        """Run the unlock handshake, waiting out encryption if it was not probed."""
+        attempts = 1 if bond_confirmed else _UNPROBED_UNLOCK_ATTEMPTS
+        for attempt in range(1, attempts + 1):
+            try:
+                await lorax.auth()
+                return
+            except LoraxTimeout as err:
+                if attempt == attempts:
+                    raise
+                _LOGGER.debug("Unlock %d/%d got no answer: %s", attempt, attempts, err)
+
+    async def _bond(self, client: BleakClientWithServiceCache) -> bool:
+        """Make the OS bond with the Peak, then confirm the link is encrypted.
+
+        Returns False when the device has no characteristic to confirm it with,
+        which leaves the unlock handshake as the proof.
+        """
         last_err: Exception | None = None
         # BlueZ won't pair without an agent, and Home Assistant OS has none.
         # Keep one through the reads too: a pairing that pair() started can
@@ -221,7 +255,15 @@ class PuffcoCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 try:
                     value = await read_bond_characteristic(client)
                     _LOGGER.debug("Bond confirmed (OTA app version %s)", value.hex())
-                    return
+                    return True
+                except BondProbeUnavailable as err:
+                    _LOGGER.debug(
+                        "No bond probe on this firmware (%s); the unlock "
+                        "handshake will confirm the link instead. GATT table: %s",
+                        err,
+                        _gatt_table(client),
+                    )
+                    return False
                 except BleakError as err:
                     last_err = err
                     _LOGGER.debug("Bond read %d/%d: %s", attempt, _BOND_READ_ATTEMPTS, err)
