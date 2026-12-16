@@ -30,7 +30,7 @@ import struct
 from collections.abc import Callable
 
 from bleak import BleakClient
-from bleak.exc import BleakError
+from bleak.exc import BleakCharacteristicNotFoundError, BleakError
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -292,11 +292,22 @@ def _watch_records(body: bytes) -> list[tuple[int, bytes]]:
     return records
 
 
+class BondProbeUnavailable(Exception):
+    """The device has no OTA app-version characteristic to read."""
+
+
 async def read_bond_characteristic(client: BleakClient) -> bytes:
     """Read the encrypted OTA app-version characteristic.
 
     This is the app's ``triggerBonding`` probe: the read needs an encrypted link,
     so it both drives the OS bond and confirms it. Raises on an unencrypted link
     (the device answers with ATT "Insufficient Encryption").
+
+    Some firmware does not expose the characteristic at all (seen on AX). That
+    says nothing about encryption either way, so it is reported separately as
+    ``BondProbeUnavailable`` instead of looking like a failed bond.
     """
-    return await client.read_gatt_char(OTA_APP_VERSION_UUID)
+    try:
+        return await client.read_gatt_char(OTA_APP_VERSION_UUID)
+    except BleakCharacteristicNotFoundError as err:
+        raise BondProbeUnavailable(str(err)) from err

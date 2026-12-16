@@ -3,11 +3,12 @@ import contextlib
 from datetime import timedelta
 
 import pytest
-from puffco_peak import coordinator
+from bleak.exc import BleakCharacteristicNotFoundError, BleakError
+from puffco_peak import coordinator, lorax
 from puffco_peak.const import POLL_ACTIVE, POLL_FIELDS, POLL_IDLE, PUSHED_FIELD_PERIODS
 from puffco_peak.device import PuffcoDevice
 from puffco_peak.fields import FIELDS
-from puffco_peak.lorax import LoraxError
+from puffco_peak.lorax import LoraxError, LoraxTimeout
 
 NAMES = {field["path"]: name for name, field in FIELDS.items()}
 EVERY_FIELD = sorted(POLL_FIELDS)
@@ -367,3 +368,111 @@ def test_watches_are_set_up_again_after_the_link_drops(clock, monkeypatch):
     assert before.link_lost
     assert set(before.watchers) == set(after.watchers) == set(PUSHED_FIELD_PERIODS)
     assert c.update_interval == POLL_IDLE
+
+
+class UnprobedLink(Link):
+    """A Peak whose firmware has no OTA app-version characteristic."""
+
+    services = ()
+
+    def __init__(self, on_disconnect):
+        super().__init__(on_disconnect)
+        self.disconnected = False
+
+    async def read_gatt_char(self, uuid):
+        raise BleakCharacteristicNotFoundError(uuid)
+
+    async def disconnect(self):
+        self.disconnected = True
+
+
+class SlowToEncrypt(Peak):
+    """Silent, as an unencrypted link is, for the first few unlock attempts."""
+
+    silent_for = 0
+
+    def __init__(self, state):
+        super().__init__(state)
+        self.unlocks = 0
+
+    async def auth(self):
+        self.unlocks += 1
+        if self.unlocks <= self.silent_for:
+            raise LoraxTimeout("no reply")
+
+
+def connecting(monkeypatch, link, silent_for):
+    links, peaks = [], []
+
+    async def establish_connection(
+        _client, _ble_device, _address, disconnected_callback
+    ):
+        links.append(link(disconnected_callback))
+        return links[-1]
+
+    def lorax_client(_link):
+        peaks.append(SlowToEncrypt(IDLE))
+        peaks[-1].silent_for = silent_for
+        return peaks[-1]
+
+    monkeypatch.setattr(coordinator, "establish_connection", establish_connection)
+    monkeypatch.setattr(coordinator, "LoraxClient", lorax_client)
+    monkeypatch.setattr(coordinator, "pairing_agent", no_pairing_agent)
+    monkeypatch.setattr(coordinator, "_BOND_READ_DELAY", 0)
+    c = coordinator.PuffcoCoordinator(None, None, ADDRESS)
+    c._connectable_ble_device = object
+    return c, links, peaks
+
+
+def test_peak_without_the_bond_probe_connects(clock, monkeypatch):
+    c, _links, peaks = connecting(monkeypatch, UnprobedLink, silent_for=0)
+    asyncio.run(c.async_request_refresh())
+    assert peaks[0].unlocks == 1
+    assert c.data["operatingState"] == IDLE
+
+
+def test_unprobed_unlock_is_retried_until_the_link_is_encrypted(clock, monkeypatch):
+    c, _links, peaks = connecting(monkeypatch, UnprobedLink, silent_for=2)
+    asyncio.run(c.async_request_refresh())
+    assert peaks[0].unlocks == 3
+    assert c.data["operatingState"] == IDLE
+
+
+def test_unprobed_peak_that_never_answers_is_not_bonded(clock, monkeypatch):
+    c, links, peaks = connecting(monkeypatch, UnprobedLink, silent_for=99)
+    with pytest.raises(coordinator.PuffcoNotBondedError):
+        asyncio.run(c.async_request_refresh())
+    assert peaks[0].unlocks == coordinator._UNPROBED_UNLOCK_ATTEMPTS
+    assert links[0].disconnected
+
+
+def test_unlock_is_not_retried_once_the_probe_confirmed_the_bond(clock, monkeypatch):
+    class ProbedLink(Link):
+        async def disconnect(self):
+            pass
+
+    c, _links, peaks = connecting(monkeypatch, ProbedLink, silent_for=1)
+    with pytest.raises(coordinator.PuffcoNotBondedError):
+        asyncio.run(c.async_request_refresh())
+    assert peaks[0].unlocks == 1
+
+
+def test_unencrypted_link_still_fails_the_bond(clock, monkeypatch):
+    class UnencryptedLink(UnprobedLink):
+        async def read_gatt_char(self, _uuid):
+            raise BleakError("Insufficient Encryption")
+
+    c, links, peaks = connecting(monkeypatch, UnencryptedLink, silent_for=0)
+    with pytest.raises(coordinator.PuffcoNotBondedError, match="Insufficient"):
+        asyncio.run(c.async_request_refresh())
+    assert peaks == []
+    assert links[0].disconnected
+
+
+def test_missing_bond_characteristic_is_not_reported_as_a_failed_read():
+    class Client:
+        async def read_gatt_char(self, uuid):
+            raise BleakCharacteristicNotFoundError(uuid)
+
+    with pytest.raises(lorax.BondProbeUnavailable, match="was not found"):
+        asyncio.run(lorax.read_bond_characteristic(Client()))
