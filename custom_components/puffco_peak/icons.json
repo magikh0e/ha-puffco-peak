@@ -1,0 +1,11 @@
+{
+  "entity": {
+    "sensor": {
+      "dabs_today": { "default": "mdi:counter" },
+      "dab_streak": { "default": "mdi:fire" },
+      "best_dab_streak": { "default": "mdi:trophy" },
+      "top_dab_hour": { "default": "mdi:clock-outline" },
+      "top_profile": { "default": "mdi:tune-variant" }
+    }
+  }
+}

@@ -130,6 +130,43 @@ Once the device is bonded, later reconnects do not need pairing mode.
 | Battery current | diagnostic, disabled by default; positive while charging, negative while discharging |
 | Heater power | diagnostic, disabled by default |
 
+**Insights**
+
+Usage stats, some like those in the Puffco app, kept by Home Assistant from the
+Peak's own heat-cycle counter. They survive restarts, stay available while the
+Peak is out of range, and on first setup are rebuilt from whatever history the
+recorder already has for this Peak.
+
+| Entity | Notes |
+|---|---|
+| Dabs today | resets at midnight |
+| Dab streak | days in a row with at least one dab; it holds until a whole day passes without one |
+| Best dab streak | the longest streak logged |
+| Top dab hour | the hour of the day you dab most; its `dabs_by_hour` attribute has the count for each hour, 0 to 23, for charting |
+| Most-used profile | the heat profile most sessions ran on |
+| Last dab | when the last dab was logged |
+| Average dab temperature | heat-cycle temperature, over the last 100 dabs |
+| Average dab duration | the heat cycle after preheat, as the Puffco app's Avg Duration times it, over the last 100 dabs |
+
+The log keeps a record of each dab for two years, so new stats can be worked out
+from everything already logged; the best streak is kept beyond that. For each
+session seen from start to end, the record also holds its preheat time,
+duration, temperature, profile, boosts, peak heater temperature, battery at start
+and end, chamber, and whether the Peak was on power. Dabs are counted the way the
+Peak counts them, so a cycle canceled during preheat isn't a dab, and one cut
+short after preheat is, with its shorter duration.
+
+The log is kept if the Peak is removed from Home Assistant, so deleting and
+re-adding it (as in the bonding steps above) doesn't lose any history. To clear
+it, delete `.storage/puffco_peak.insights.<address>` from the configuration
+folder while Home Assistant is stopped, where `<address>` is the Peak's
+Bluetooth address in lowercase without colons.
+
+The Bluetooth link to a Peak drops now and then. Dabs taken while it is down are
+still counted when it reconnects, because the device keeps counting; they are
+logged at the time they're seen, and only sessions watched start to finish add
+to the averages.
+
 Setting a climate target temperature edits the selected profile's stored
 temperature; the device heats to a profile, it has no separate live setpoint.
 The integration polls quickly while the device is preheating or active and

@@ -7,7 +7,7 @@ import logging
 from collections.abc import Awaitable, Callable
 from functools import partial
 from time import monotonic
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from bleak.exc import BleakError
 from bleak_retry_connector import BleakClientWithServiceCache, establish_connection
@@ -38,6 +38,9 @@ from .lorax import (
     LoraxTimeout,
     read_bond_characteristic,
 )
+
+if TYPE_CHECKING:
+    from .tracker import InsightsTracker
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -86,6 +89,10 @@ class PuffcoCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self.address = address
         self.device_info: dict[str, Any] = {}
         self.profiles: list[dict[str, Any]] = []
+        self.insights: InsightsTracker | None = None
+        # Counts connections made, so a reader can tell the link was lost
+        # between two readings even when no poll failed.
+        self.connections = 0
         self._client: BleakClientWithServiceCache | None = None
         self._lorax: LoraxClient | None = None
         self._device: PuffcoDevice | None = None
@@ -186,6 +193,7 @@ class PuffcoCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             self._client = client
             self._lorax = lorax
             self._device = device
+            self.connections += 1
 
             if not self.device_info:
                 await self._load_device_info(device)
