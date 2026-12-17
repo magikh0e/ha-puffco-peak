@@ -8,6 +8,7 @@ added later.
 
 from __future__ import annotations
 
+import math
 import struct
 from collections.abc import Callable
 from typing import Any
@@ -61,7 +62,10 @@ def decode(field: dict, data: bytes) -> Any:
     """Decode raw bytes for a field per its wire codec."""
     ftype = field["type"]
     if ftype == "float32":
-        return struct.unpack_from("<f", data, 0)[0]
+        # The Peak can send NaN or inf (seen for the heater temperature);
+        # report that as no value rather than a number HA rejects.
+        val = struct.unpack_from("<f", data, 0)[0]
+        return val if math.isfinite(val) else None
     if ftype == "int32":
         val = struct.unpack_from("<i", data, 0)[0]
         div = field.get("div")
