@@ -32,6 +32,45 @@
       "dabs_per_day": { "name": "Dabs per day" },
       "total_heat_cycles": { "name": "Total heat cycles" },
       "total_heating_time": { "name": "Total heating time" },
+      "dabs_today": { "name": "Dabs today" },
+      "dab_streak": { "name": "Dab streak", "unit_of_measurement": "days" },
+      "best_dab_streak": { "name": "Best dab streak", "unit_of_measurement": "days" },
+      "average_dab_temperature": { "name": "Average dab temperature" },
+      "average_dab_duration": { "name": "Average dab duration" },
+      "last_dab": { "name": "Last dab" },
+      "top_profile": { "name": "Most-used profile" },
+      "top_dab_hour": {
+        "name": "Top dab hour",
+        "state_attributes": {
+          "dabs_by_hour": { "name": "Dabs by hour" }
+        },
+        "state": {
+          "0": "12 AM",
+          "1": "1 AM",
+          "2": "2 AM",
+          "3": "3 AM",
+          "4": "4 AM",
+          "5": "5 AM",
+          "6": "6 AM",
+          "7": "7 AM",
+          "8": "8 AM",
+          "9": "9 AM",
+          "10": "10 AM",
+          "11": "11 AM",
+          "12": "12 PM",
+          "13": "1 PM",
+          "14": "2 PM",
+          "15": "3 PM",
+          "16": "4 PM",
+          "17": "5 PM",
+          "18": "6 PM",
+          "19": "7 PM",
+          "20": "8 PM",
+          "21": "9 PM",
+          "22": "10 PM",
+          "23": "11 PM"
+        }
+      },
       "chamber": {
         "name": "Chamber",
         "state": {

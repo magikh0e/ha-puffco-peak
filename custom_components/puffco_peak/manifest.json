@@ -1,6 +1,7 @@
 {
   "domain": "puffco_peak",
   "name": "Puffco Peak",
+  "after_dependencies": ["recorder"],
   "bluetooth": [
     {
       "service_uuid": "e276967f-ea8a-478a-a92e-d78f5dd15dd5",

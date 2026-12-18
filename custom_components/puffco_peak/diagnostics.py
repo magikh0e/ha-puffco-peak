@@ -6,7 +6,9 @@ from typing import Any
 
 from homeassistant.core import HomeAssistant
 
-from .coordinator import PuffcoConfigEntry
+from .coordinator import PuffcoConfigEntry, PuffcoCoordinator
+from .insights import DETAILS
+from .tracker import STORAGE_MINOR_VERSION, STORAGE_VERSION
 
 # The device name carries a per-device number (shown as "Peak Pro" plus digits),
 # so it identifies the Peak as much as the serial does.
@@ -32,6 +34,35 @@ def _json_safe(value: Any) -> Any:
     return value
 
 
+def _insights(coordinator: PuffcoCoordinator) -> dict[str, Any] | None:
+    """The dab log's health, with nothing about how much or when it's used.
+
+    Diagnostics get posted in public issues, so no counts, times or stats:
+    only where the log came from, its format, and how complete its records are.
+    """
+    tracker = coordinator.insights
+    if tracker is None:
+        return None
+    dabs = tracker.log.dabs
+    return {
+        "storage_version": f"{STORAGE_VERSION}.{STORAGE_MINOR_VERSION}",
+        "loaded_from_disk": tracker.loaded_from_disk,
+        "rebuilt_from_history": tracker.rebuilt,
+        "history_rebuild_done": tracker.history_done,
+        "counter_seen": tracker.log.last_count is not None,
+        "has_records": bool(dabs),
+        # The share of records with each session detail, in percent.
+        "detail_coverage": {
+            name: round(
+                100 * sum(getattr(dab, name) is not None for dab in dabs) / len(dabs)
+            )
+            for name in DETAILS
+        }
+        if dabs
+        else {},
+    }
+
+
 async def async_get_config_entry_diagnostics(
     hass: HomeAssistant, entry: PuffcoConfigEntry
 ) -> dict[str, Any]:
@@ -44,5 +75,6 @@ async def async_get_config_entry_diagnostics(
             "data": coordinator.data,
             "update_interval": str(coordinator.update_interval),
             "connected": coordinator.last_update_success,
+            "insights": _insights(coordinator),
         }
     )
